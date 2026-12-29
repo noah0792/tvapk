@@ -1,0 +1,1699 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TV Cast HTML</title>
+  <!-- PeerJS (señalización WebRTC) y HLS.js (reproducción .m3u8 en Android WebView) -->
+  <script src="https://unpkg.com/peerjs@1/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-soft: #334155;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-x: hidden;
+    }
+
+    button:focus, input:focus, select:focus {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Selector inicial */
+    .center-screen {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 18px;
+      padding: 20px;
+      width: 100%;
+      max-width: 480px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    h1 { font-size: 1.6rem; margin-bottom: 6px; }
+    h2 { font-size: 1.15rem; margin-bottom: 4px; }
+    p.sub, label.sub { color: var(--muted); font-size: 0.9rem; line-height: 1.4; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: #082f49;
+      background: var(--accent);
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn.secondary { background: var(--panel-soft); color: var(--text); }
+    .btn.danger { background: var(--err); color: #fff; }
+    .btn.sm { padding: 7px 10px; font-size: 0.85rem; border-radius: 9px; }
+    .btn.full { width: 100%; }
+
+    .stack { display: flex; flex-direction: column; gap: 11px; }
+    .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      background: rgba(148, 163, 184, 0.15);
+      color: var(--muted);
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warn);
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+
+    /* MODO TV */
+    #tv-view {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+    }
+
+    #tv-lobby {
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at top, #1e293b 0%, #090e1a 70%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    #tv-pin {
+      font-size: clamp(2.4rem, 7vw, 4.2rem);
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+      border: 2px solid rgba(56, 189, 248, 0.35);
+      border-radius: 16px;
+      padding: 12px 26px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #tv-qr {
+      width: 210px;
+      height: 210px;
+      background: #fff;
+      padding: 10px;
+      border-radius: 14px;
+      object-fit: contain;
+    }
+
+    #tv-stage {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+    }
+
+    #tv-photo, #tv-video {
+      max-width: 100vw;
+      max-height: 100vh;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+
+    .rot-90 { transform: rotate(90deg); max-width: 100vh !important; max-height: 100vw !important; }
+    .rot-180 { transform: rotate(180deg); }
+    .rot-270 { transform: rotate(270deg); max-width: 100vh !important; max-height: 100vw !important; }
+
+    #tv-slide-badge {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f8fafc;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      z-index: 15;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #tv-overlay-progress {
+      position: fixed;
+      left: 50%;
+      bottom: 32px;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 14px;
+      padding: 13px 20px;
+      min-width: 280px;
+      max-width: 90vw;
+      text-align: center;
+      z-index: 20;
+    }
+
+    #tv-audio-unlock {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.68);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+    }
+
+    .bar-bg {
+      width: 100%;
+      height: 10px;
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.12s linear;
+    }
+
+    /* MODO TELÉFONO */
+    #sender-view {
+      min-height: 100vh;
+      padding: 16px 14px 44px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    input[type="tel"], input[type="url"], select {
+      width: 100%;
+      padding: 12px 13px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 1rem;
+    }
+
+    input[type="tel"] {
+      font-size: 1.25rem;
+      text-align: center;
+      letter-spacing: 0.18em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="file"] {
+      width: 100%;
+      padding: 11px;
+      border-radius: 12px;
+      border: 1px dashed var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 0.9rem;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      width: 100%;
+      max-width: 480px;
+      background: var(--panel);
+      padding: 6px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .tab-btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 6px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #082f49;
+    }
+
+    .ctrl-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .status-banner {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 0.86rem;
+      color: var(--muted);
+      min-height: 2em;
+      word-break: break-word;
+    }
+
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 230px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.86rem;
+    }
+    .queue-item.active-slide {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+    }
+    .queue-name {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .queue-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 0.82rem;
+    }
+    .history-url {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--accent);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 1. SELECTOR INICIAL -->
+  <section id="mode-view" class="center-screen hidden">
+    <div class="card stack">
+      <h1>TV Cast HTML</h1>
+      <p class="sub">Proyecta fotos, presentaciones y videos (archivo o enlace MP4 / HLS M3U8) en tu IPTV con Android 12.</p>
+      <button class="btn full" id="btn-choose-tv">Abrir como TV (Receptor)</button>
+      <button class="btn secondary full" id="btn-choose-sender">Abrir como Teléfono (Emisor)</button>
+    </div>
+  </section>
+
+  <!-- 2. MODO TV (RECEPTOR) -->
+  <section id="tv-view" class="hidden">
+    <div id="tv-lobby">
+      <h1>TV Cast listo</h1>
+      <div class="badge"><span class="dot" id="tv-dot"></span><span id="tv-status">Iniciando conexión...</span></div>
+      <div id="tv-pin">------</div>
+      <img id="tv-qr" alt="Código QR para conectar" />
+      <p class="sub" id="tv-hint">Escanea el QR con la cámara de tu teléfono o ingresa el código de 6 dígitos.</p>
+      <button class="btn secondary" id="btn-tv-newpin">Generar nuevo código</button>
+    </div>
+
+    <div id="tv-stage" class="hidden">
+      <img id="tv-photo" class="hidden" alt="Foto proyectada" />
+      <video id="tv-video" class="hidden" playsinline autoplay controls></video>
+      <div id="tv-slide-badge" class="hidden">1 / 1</div>
+    </div>
+
+    <div id="tv-overlay-progress" class="hidden">
+      <div id="tv-progress-label">Recibiendo...</div>
+      <div class="bar-bg"><div class="bar-fill" id="tv-bar"></div></div>
+    </div>
+
+    <div id="tv-audio-unlock" class="hidden">
+      <div class="card stack" style="text-align:center;">
+        <h2>El navegador bloqueó el audio automático</h2>
+        <p class="sub">Presiona OK con el control remoto para iniciar la reproducción.</p>
+        <button class="btn full" id="btn-unlock-play">Reproducir ahora</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MODO TELÉFONO (EMISOR) -->
+  <section id="sender-view" class="hidden">
+    <div class="card stack">
+      <div class="row">
+        <h2>Enviar a IPTV</h2>
+        <div class="badge"><span class="dot" id="s-dot"></span><span id="s-status">Desconectado</span></div>
+      </div>
+      <div class="row" style="flex-wrap:nowrap;">
+        <input type="tel" id="pin-input" maxlength="6" inputmode="numeric" placeholder="000000" aria-label="Código de 6 dígitos" />
+        <button class="btn" id="btn-connect" style="flex-shrink:0;">Conectar</button>
+      </div>
+      <div class="status-banner" id="s-tv-event">Escanea el QR o ingresa los 6 dígitos que muestra la TV.</div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="single" role="tab">Archivo</button>
+      <button class="tab-btn" data-tab="slide" role="tab">Presentación</button>
+      <button class="tab-btn" data-tab="url" role="tab">Enlace TV</button>
+    </div>
+
+    <!-- TAB 1: ARCHIVO ÚNICO -->
+    <div id="tab-single" class="card stack">
+      <h2>Foto o video individual</h2>
+      <input type="file" id="file-input" accept="image/*,video/*" />
+      <p class="sub" id="file-info">Ningún archivo seleccionado.</p>
+      <button class="btn full" id="btn-send" disabled>Proyectar en TV</button>
+      <div id="s-progress-wrap" class="hidden">
+        <div class="sub" id="s-progress-text">Enviando 0%</div>
+        <div class="bar-bg"><div class="bar-fill" id="s-bar"></div></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PRESENTACIÓN (SLIDESHOW) -->
+    <div id="tab-slide" class="card stack hidden">
+      <div class="row">
+        <h2>Cola de fotos (Slideshow)</h2>
+        <button class="btn secondary sm" id="btn-slide-clear-queue" disabled>Vaciar cola</button>
+      </div>
+      <input type="file" id="slide-input" accept="image/*" multiple />
+      <label class="check-row">
+        <input type="checkbox" id="slide-optimize" checked />
+        <span>Optimizar fotos para TV (máx. 1920 px, menos RAM)</span>
+      </label>
+
+      <div class="row">
+        <label class="sub" for="slide-interval" style="flex:1;">Intervalo entre fotos</label>
+        <select id="slide-interval" style="width:140px;">
+          <option value="3">3 segundos</option>
+          <option value="5" selected>5 segundos</option>
+          <option value="8">8 segundos</option>
+          <option value="12">12 segundos</option>
+          <option value="20">20 segundos</option>
+          <option value="30">30 segundos</option>
+        </select>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="slide-loop" checked />
+        <span>Repetir presentación al llegar al final</span>
+      </label>
+
+      <div id="slide-queue-wrap" class="stack hidden">
+        <p class="sub" id="slide-queue-summary">0 fotos en cola.</p>
+        <div class="queue-list" id="slide-list"></div>
+      </div>
+
+      <div class="row" style="flex-wrap:nowrap;">
+        <button class="btn full" id="btn-slide-send" disabled>Enviar presentación</button>
+        <button class="btn danger hidden" id="btn-slide-cancel" style="flex-shrink:0;">Cancelar</button>
+      </div>
+
+      <div id="slide-progress-wrap" class="hidden">
+        <div class="sub" id="slide-progress-text">Preparando...</div>
+        <div class="bar-bg"><div class="bar-fill" id="slide-bar"></div></div>
+      </div>
+
+      <div class="stack" style="margin-top:4px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="row">
+          <h2>Control presentación</h2>
+          <span class="sub" id="slide-tv-state">Sin iniciar</span>
+        </div>
+        <div class="ctrl-grid">
+          <button class="btn secondary" data-cmd="slide-prev" disabled>⏮ Anterior</button>
+          <button class="btn" data-cmd="slide-toggle" id="btn-slide-toggle" disabled>⏸ Pausar</button>
+          <button class="btn secondary" data-cmd="slide-next" disabled>Siguiente ⏭</button>
+          <button class="btn secondary" data-cmd="rotate" disabled>↻ Rotar 90°</button>
+          <button class="btn danger" data-cmd="clear" disabled style="grid-column: span 2;">✕ Cerrar presentación</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: ENLACE DE VIDEO (MP4 / HLS M3U8) -->
+    <div id="tab-url" class="card stack hidden">
+      <h2>Enviar enlace de video</h2>
+      <label class="sub" for="url-input">Pega un link directo MP4, WebM o stream HLS (.m3u8)</label>
+      <input type="url" id="url-input" placeholder="https://ejemplo.com/video.m3u8" autocomplete="off" />
+      <div class="row">
+        <label class="sub" for="url-format" style="flex:1;">Formato de reproducción</label>
+        <select id="url-format" style="width:170px;">
+          <option value="auto" selected>Automático</option>
+          <option value="hls">Forzar HLS (.m3u8)</option>
+          <option value="direct">Directo (MP4/WebM)</option>
+        </select>
+      </div>
+      <button class="btn full" id="btn-url-send" disabled>Reproducir enlace en TV</button>
+
+      <div id="url-history-wrap" class="stack hidden" style="margin-top:4px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="row">
+          <span class="sub">Enlaces recientes</span>
+          <button class="btn secondary sm" id="btn-url-clear-hist">Borrar</button>
+        </div>
+        <div class="history-list" id="url-history-list"></div>
+      </div>
+    </div>
+
+    <!-- CONTROL REMOTO VIDEO/GENERAL -->
+    <div id="remote-video-panel" class="card stack">
+      <h2>Control remoto</h2>
+      <div class="ctrl-grid">
+        <button class="btn secondary" data-cmd="back10" disabled>⏪ -10s</button>
+        <button class="btn" data-cmd="toggle" disabled>⏯ Play/Pausa</button>
+        <button class="btn secondary" data-cmd="fwd10" disabled>+10s ⏩</button>
+        <button class="btn secondary" data-cmd="mute" disabled>🔇 Silenciar</button>
+        <button class="btn secondary" data-cmd="rotate" disabled>↻ Rotar 90°</button>
+        <button class="btn danger" data-cmd="clear" disabled>✕ Cerrar</button>
+      </div>
+      <label class="sub" for="vol-slider">Volumen: <span id="vol-val">100%</span></label>
+      <input type="range" id="vol-slider" min="0" max="1" step="0.05" value="1" disabled />
+    </div>
+  </section>
+
+  <script>
+    const PEER_PREFIX = "tvcast-app-";
+    const CHUNK_SIZE = 32 * 1024;      // 32 KB: estable entre Safari y Android 12 WebView
+    const MAX_BUFFERED = 512 * 1024;   // Control de saturación WebRTC
+    const URL_HISTORY_KEY = "tvcast_url_history_v1";
+    const MAX_SLIDE_DIM = 1920;        // Máximo ancho/alto al optimizar fotos para TV
+    const ICE_SERVERS = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ];
+
+    const params = new URLSearchParams(window.location.search);
+    const modeView = document.getElementById("mode-view");
+    const tvView = document.getElementById("tv-view");
+    const senderView = document.getElementById("sender-view");
+
+    function randomPin() {
+      return String(Math.floor(100000 + Math.random() * 900000));
+    }
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function setDot(el, state) {
+      el.className = "dot" + (state === "ok" ? " ok" : state === "err" ? " err" : "");
+    }
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function isImageFile(file) {
+      return (file.type && file.type.startsWith("image/")) ||
+             /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i.test(file.name || "");
+    }
+
+    function startMode(role, code) {
+      modeView.classList.add("hidden");
+      if (role === "tv") {
+        tvView.classList.remove("hidden");
+        initTV();
+      } else {
+        senderView.classList.remove("hidden");
+        initSender(code || "");
+      }
+    }
+
+    document.getElementById("btn-choose-tv").onclick = () => startMode("tv");
+    document.getElementById("btn-choose-sender").onclick = () => startMode("sender");
+
+    /* ===================== MODO TV ===================== */
+    function initTV() {
+      const lobby = document.getElementById("tv-lobby");
+      const stage = document.getElementById("tv-stage");
+      const pinEl = document.getElementById("tv-pin");
+      const qrEl = document.getElementById("tv-qr");
+      const dotEl = document.getElementById("tv-dot");
+      const statusEl = document.getElementById("tv-status");
+      const photoEl = document.getElementById("tv-photo");
+      const videoEl = document.getElementById("tv-video");
+      const slideBadge = document.getElementById("tv-slide-badge");
+      const progWrap = document.getElementById("tv-overlay-progress");
+      const progLabel = document.getElementById("tv-progress-label");
+      const progBar = document.getElementById("tv-bar");
+      const audioUnlock = document.getElementById("tv-audio-unlock");
+      const btnUnlockPlay = document.getElementById("btn-unlock-play");
+
+      let peer = null;
+      let activeConn = null;
+      let currentSingleUrl = null;
+      let hlsInstance = null;
+      let rotation = 0;
+
+      // Estado de transferencia entrante
+      let incomingMeta = null;
+      let incomingChunks = [];
+      let receivedBytes = 0;
+      let lastPct = -1;
+
+      // Estado de presentación (Slideshow)
+      let slides = []; // [{ name, url }]
+      let slideIndex = 0;
+      let slideIntervalSec = 5;
+      let slideLoop = true;
+      let slidePaused = false;
+      let slideTimer = null;
+      let slideReceiving = false;
+
+      function updateQr(pin) {
+        const base = window.location.origin + window.location.pathname;
+        const senderUrl = base + "?role=sender&code=" + pin;
+        qrEl.classList.remove("hidden");
+        qrEl.src = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=" + encodeURIComponent(senderUrl);
+        qrEl.onerror = () => qrEl.classList.add("hidden");
+      }
+
+      function applyRotation() {
+        const cls = rotation ? "rot-" + rotation : "";
+        photoEl.classList.remove("rot-90", "rot-180", "rot-270");
+        videoEl.classList.remove("rot-90", "rot-180", "rot-270");
+        if (cls) {
+          photoEl.classList.add(cls);
+          videoEl.classList.add(cls);
+        }
+      }
+
+      function sendToPhone(payload) {
+        if (activeConn && activeConn.open) {
+          try { activeConn.send(payload); } catch (e) {}
+        }
+      }
+
+      function notifyPhone(text) {
+        sendToPhone({ type: "tv-event", text });
+      }
+
+      function sendSlideState() {
+        sendToPhone({
+          type: "slide-state",
+          index: slideIndex,
+          total: slides.length,
+          paused: slidePaused,
+          intervalSec: slideIntervalSec,
+          loop: slideLoop
+        });
+      }
+
+      function destroyHls() {
+        if (hlsInstance) {
+          try { hlsInstance.destroy(); } catch (e) {}
+          hlsInstance = null;
+        }
+      }
+
+      function stopSlideTimer() {
+        if (slideTimer) {
+          clearTimeout(slideTimer);
+          slideTimer = null;
+        }
+      }
+
+      function clearSlides() {
+        stopSlideTimer();
+        slideReceiving = false;
+        photoEl.removeAttribute("src");
+        slides.forEach((s) => {
+          try { URL.revokeObjectURL(s.url); } catch (e) {}
+        });
+        slides = [];
+        slideIndex = 0;
+        slidePaused = false;
+        slideBadge.classList.add("hidden");
+      }
+
+      function clearSingleDisplay() {
+        audioUnlock.classList.add("hidden");
+        destroyHls();
+        videoEl.pause();
+        videoEl.removeAttribute("src");
+        videoEl.load();
+        photoEl.removeAttribute("src");
+        photoEl.classList.add("hidden");
+        videoEl.classList.add("hidden");
+        if (currentSingleUrl) {
+          try { URL.revokeObjectURL(currentSingleUrl); } catch (e) {}
+          currentSingleUrl = null;
+        }
+        rotation = 0;
+        applyRotation();
+      }
+
+      function clearAll(showLobby) {
+        clearSlides();
+        clearSingleDisplay();
+        incomingMeta = null;
+        incomingChunks = [];
+        receivedBytes = 0;
+        lastPct = -1;
+        progWrap.classList.add("hidden");
+        if (showLobby) {
+          stage.classList.add("hidden");
+          lobby.classList.remove("hidden");
+        }
+      }
+
+      function updateSlideBadge() {
+        if (!slides.length) {
+          slideBadge.classList.add("hidden");
+          return;
+        }
+        slideBadge.classList.remove("hidden");
+        slideBadge.textContent = (slideIndex + 1) + " / " + slides.length + (slidePaused ? " · ⏸" : "");
+      }
+
+      function scheduleNextSlide() {
+        stopSlideTimer();
+        if (slidePaused || slideReceiving || slides.length < 2) return;
+        slideTimer = setTimeout(() => {
+          if (slidePaused || slides.length < 2) return;
+          if (slideIndex + 1 < slides.length) {
+            showSlideAt(slideIndex + 1);
+          } else if (slideLoop) {
+            showSlideAt(0);
+          } else {
+            slidePaused = true;
+            updateSlideBadge();
+            sendSlideState();
+            notifyPhone("Fin de la presentación.");
+          }
+        }, slideIntervalSec * 1000);
+      }
+
+      function showSlideAt(idx) {
+        if (!slides.length) return;
+        const safeIdx = ((idx % slides.length) + slides.length) % slides.length;
+        slideIndex = safeIdx;
+        lobby.classList.add("hidden");
+        stage.classList.remove("hidden");
+        videoEl.classList.add("hidden");
+        photoEl.src = slides[safeIdx].url;
+        photoEl.classList.remove("hidden");
+        updateSlideBadge();
+        sendSlideState();
+        scheduleNextSlide();
+      }
+
+      function tryPlayVideo() {
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(() => {
+            audioUnlock.classList.remove("hidden");
+            btnUnlockPlay.focus();
+          });
+        }
+      }
+
+      btnUnlockPlay.onclick = () => {
+        audioUnlock.classList.add("hidden");
+        videoEl.play().catch(() => {});
+      };
+
+      videoEl.addEventListener("error", () => {
+        if (hlsInstance || !videoEl.getAttribute("src")) return;
+        notifyPhone("Error al reproducir el video. Verifica el enlace o que sea MP4 H.264 / HLS compatible.");
+      });
+
+      function playUrlMedia(url, formatMode) {
+        if (!/^https?:\/\/\S+$/i.test(url)) {
+          notifyPhone("Enlace inválido: debe iniciar con http:// o https://");
+          return;
+        }
+
+        clearAll(false);
+        lobby.classList.add("hidden");
+        stage.classList.remove("hidden");
+        videoEl.classList.remove("hidden");
+
+        const isHls = formatMode === "hls" || (formatMode !== "direct" && /\.m3u8(\?|#|$)/i.test(url));
+
+        if (!isHls) {
+          videoEl.src = url;
+          tryPlayVideo();
+          notifyPhone("Abriendo video directo: " + url);
+          return;
+        }
+
+        if (window.Hls && window.Hls.isSupported()) {
+          const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false });
+          hlsInstance = hls;
+          let mediaRecovered = false;
+          let triedNativeFallback = false;
+
+          hls.loadSource(url);
+          hls.attachMedia(videoEl);
+
+          hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            if (hls !== hlsInstance) return;
+            tryPlayVideo();
+            notifyPhone("Reproduciendo stream HLS.");
+          });
+
+          hls.on(window.Hls.Events.ERROR, (event, data) => {
+            if (hls !== hlsInstance || !data || !data.fatal) return;
+
+            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+              if (!triedNativeFallback && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+                triedNativeFallback = true;
+                destroyHls();
+                videoEl.src = url;
+                tryPlayVideo();
+                notifyPhone("Reintentando HLS con reproductor nativo del sistema...");
+                return;
+              }
+              const code = data.response && data.response.code ? " (HTTP " + data.response.code + ")" : "";
+              notifyPhone("Error de red HLS" + code + ". Puede deberse a CORS o a enlace HTTP bloqueado.");
+              destroyHls();
+            } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+              mediaRecovered = true;
+              hls.recoverMediaError();
+            } else {
+              notifyPhone("Error fatal HLS: " + (data.details || data.type));
+              destroyHls();
+            }
+          });
+          notifyPhone("Cargando transmisión HLS (.m3u8)...");
+        } else if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+          videoEl.src = url;
+          tryPlayVideo();
+          notifyPhone("Reproduciendo HLS de forma nativa...");
+        } else {
+          clearAll(true);
+          notifyPhone("Este WebView no soporta HLS nativo y no se pudo cargar hls.js.");
+        }
+      }
+
+      function renderReceivedBlob() {
+        if (!incomingMeta) return;
+        const meta = incomingMeta;
+        const mime = meta.mime || "application/octet-stream";
+        const name = meta.name || "archivo";
+        const blob = new Blob(incomingChunks, { type: mime });
+        incomingChunks = [];
+        incomingMeta = null;
+
+        if (meta.mode === "slideshow") {
+          const url = URL.createObjectURL(blob);
+          slides.push({ name, url });
+          if (slides.length === 1) {
+            showSlideAt(0);
+          } else {
+            updateSlideBadge();
+            sendSlideState();
+          }
+          notifyPhone("Foto " + slides.length + " / " + (meta.total || slides.length) + " lista en TV.");
+          return;
+        }
+
+        clearAll(false);
+        currentSingleUrl = URL.createObjectURL(blob);
+        lobby.classList.add("hidden");
+        stage.classList.remove("hidden");
+        progWrap.classList.add("hidden");
+
+        if (mime.startsWith("image/")) {
+          photoEl.src = currentSingleUrl;
+          photoEl.classList.remove("hidden");
+          notifyPhone("Mostrando foto: " + name);
+        } else if (mime.startsWith("video/")) {
+          videoEl.src = currentSingleUrl;
+          videoEl.classList.remove("hidden");
+          tryPlayVideo();
+          notifyPhone("Reproduciendo video: " + name);
+        } else {
+          clearAll(true);
+          notifyPhone("Tipo de archivo no soportado: " + mime);
+        }
+      }
+
+      function seekVideo(delta) {
+        if (videoEl.classList.contains("hidden")) return;
+        const dur = videoEl.duration;
+        const next = videoEl.currentTime + delta;
+        videoEl.currentTime = Number.isFinite(dur) ? Math.min(dur, Math.max(0, next)) : Math.max(0, next);
+      }
+
+      function handleCommand(cmd) {
+        switch (cmd.action) {
+          case "toggle":
+            if (slides.length > 0 && videoEl.classList.contains("hidden")) {
+              slidePaused = !slidePaused;
+              updateSlideBadge();
+              sendSlideState();
+              if (slidePaused) stopSlideTimer(); else scheduleNextSlide();
+              return;
+            }
+            if (videoEl.classList.contains("hidden")) return;
+            if (videoEl.paused) {
+              tryPlayVideo();
+              notifyPhone("Reproduciendo");
+            } else {
+              videoEl.pause();
+              notifyPhone("En pausa");
+            }
+            break;
+          case "back10":
+            seekVideo(-10);
+            break;
+          case "fwd10":
+            seekVideo(10);
+            break;
+          case "mute":
+            videoEl.muted = !videoEl.muted;
+            notifyPhone(videoEl.muted ? "Silenciado" : "Audio activo");
+            break;
+          case "volume": {
+            const v = Math.min(1, Math.max(0, Number(cmd.value)));
+            videoEl.volume = v;
+            if (v > 0 && videoEl.muted) videoEl.muted = false;
+            break;
+          }
+          case "rotate":
+            rotation = (rotation + 90) % 360;
+            applyRotation();
+            break;
+          case "clear":
+            clearAll(true);
+            sendSlideState();
+            notifyPhone("Pantalla limpia");
+            break;
+          case "slide-next":
+            if (slides.length) showSlideAt(slideIndex + 1);
+            break;
+          case "slide-prev":
+            if (slides.length) showSlideAt(slideIndex - 1);
+            break;
+          case "slide-jump":
+            if (slides.length) showSlideAt(Number(cmd.index) || 0);
+            break;
+          case "slide-toggle":
+            if (!slides.length) return;
+            slidePaused = !slidePaused;
+            updateSlideBadge();
+            sendSlideState();
+            if (slidePaused) {
+              stopSlideTimer();
+              notifyPhone("Presentación en pausa");
+            } else {
+              scheduleNextSlide();
+              notifyPhone("Presentación reanudada");
+            }
+            break;
+          case "slide-interval":
+            slideIntervalSec = Math.max(2, Math.min(120, Number(cmd.value) || 5));
+            if (slides.length) {
+              scheduleNextSlide();
+              sendSlideState();
+              notifyPhone("Intervalo cambiado a " + slideIntervalSec + " s");
+            }
+            break;
+          case "slide-loop":
+            slideLoop = Boolean(cmd.value);
+            if (slides.length) sendSlideState();
+            break;
+        }
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (stage.classList.contains("hidden")) return;
+        if (e.key === "ArrowRight") {
+          if (slides.length) showSlideAt(slideIndex + 1);
+          else seekVideo(10);
+        } else if (e.key === "ArrowLeft") {
+          if (slides.length) showSlideAt(slideIndex - 1);
+          else seekVideo(-10);
+        } else if (e.key === "Enter" || e.key === " ") {
+          if (!audioUnlock.classList.contains("hidden")) return;
+          if (slides.length) handleCommand({ action: "slide-toggle" });
+          else handleCommand({ action: "toggle" });
+        }
+      });
+
+      function bindConnection(conn) {
+        if (activeConn && activeConn !== conn) {
+          try { activeConn.close(); } catch (e) {}
+        }
+        activeConn = conn;
+        setDot(dotEl, "ok");
+        statusEl.textContent = "Teléfono conectado";
+
+        conn.on("data", (data) => {
+          if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+            if (!incomingMeta) return;
+            const buf = data instanceof ArrayBuffer
+              ? data
+              : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+            incomingChunks.push(buf);
+            receivedBytes += buf.byteLength;
+            const pct = incomingMeta.size > 0
+              ? Math.min(100, Math.round((receivedBytes / incomingMeta.size) * 100))
+              : 100;
+            if (pct !== lastPct) {
+              lastPct = pct;
+              progBar.style.width = pct + "%";
+              const prefix = incomingMeta.mode === "slideshow"
+                ? "Foto " + ((incomingMeta.index || 0) + 1) + "/" + (incomingMeta.total || "?") + " · "
+                : "";
+              progLabel.textContent = prefix + incomingMeta.name + " (" + pct + "%)";
+            }
+            return;
+          }
+
+          if (!data || typeof data !== "object") return;
+
+          if (data.type === "slide-start") {
+            clearAll(false);
+            slideReceiving = true;
+            slideIntervalSec = Math.max(2, Math.min(120, Number(data.intervalSec) || 5));
+            slideLoop = Boolean(data.loop);
+            slidePaused = false;
+            progWrap.classList.remove("hidden");
+            progBar.style.width = "0%";
+            progLabel.textContent = "Recibiendo presentación (" + (data.total || 0) + " fotos)...";
+          } else if (data.type === "slide-end") {
+            slideReceiving = false;
+            progWrap.classList.add("hidden");
+            if (slides.length) {
+              updateSlideBadge();
+              sendSlideState();
+              scheduleNextSlide();
+              notifyPhone("Presentación iniciada (" + slides.length + " fotos, cada " + slideIntervalSec + " s).");
+            }
+          } else if (data.type === "file-start") {
+            incomingMeta = data;
+            incomingChunks = [];
+            receivedBytes = 0;
+            lastPct = -1;
+            progWrap.classList.remove("hidden");
+            progBar.style.width = "0%";
+            progLabel.textContent = "Recibiendo " + data.name + "...";
+          } else if (data.type === "file-end") {
+            renderReceivedBlob();
+          } else if (data.type === "url-media") {
+            playUrlMedia(String(data.url || ""), String(data.format || "auto"));
+          } else if (data.type === "cmd") {
+            handleCommand(data);
+          }
+        });
+
+        conn.on("close", () => {
+          if (activeConn === conn) activeConn = null;
+          if (slideReceiving) {
+            slideReceiving = false;
+            progWrap.classList.add("hidden");
+            if (slides.length) scheduleNextSlide();
+          }
+          setDot(dotEl, "ok");
+          statusEl.textContent = "Esperando teléfono...";
+        });
+      }
+
+      function startPeer() {
+        if (peer) {
+          try { peer.destroy(); } catch (e) {}
+        }
+        const pin = randomPin();
+        pinEl.textContent = pin;
+        updateQr(pin);
+        setDot(dotEl, "warn");
+        statusEl.textContent = "Conectando al servidor de señalización...";
+
+        peer = new Peer(PEER_PREFIX + pin, { config: { iceServers: ICE_SERVERS } });
+
+        peer.on("open", () => {
+          setDot(dotEl, "ok");
+          statusEl.textContent = "Esperando teléfono...";
+        });
+
+        peer.on("connection", (conn) => bindConnection(conn));
+
+        peer.on("error", (err) => {
+          if (err && err.type === "unavailable-id") {
+            startPeer();
+            return;
+          }
+          setDot(dotEl, "err");
+          statusEl.textContent = "Error: " + (err.type || err.message);
+        });
+      }
+
+      document.getElementById("btn-tv-newpin").onclick = startPeer;
+      startPeer();
+    }
+
+    /* ===================== MODO TELÉFONO ===================== */
+    function initSender(initialCode) {
+      const pinInput = document.getElementById("pin-input");
+      const btnConnect = document.getElementById("btn-connect");
+      const dotEl = document.getElementById("s-dot");
+      const statusEl = document.getElementById("s-status");
+      const tvEventEl = document.getElementById("s-tv-event");
+
+      const tabBtns = document.querySelectorAll(".tab-btn");
+      const tabPanels = {
+        single: document.getElementById("tab-single"),
+        slide: document.getElementById("tab-slide"),
+        url: document.getElementById("tab-url")
+      };
+      const remoteVideoPanel = document.getElementById("remote-video-panel");
+
+      const fileInput = document.getElementById("file-input");
+      const fileInfo = document.getElementById("file-info");
+      const btnSend = document.getElementById("btn-send");
+      const progWrap = document.getElementById("s-progress-wrap");
+      const progText = document.getElementById("s-progress-text");
+      const progBar = document.getElementById("s-bar");
+
+      const slideInput = document.getElementById("slide-input");
+      const slideOptimize = document.getElementById("slide-optimize");
+      const slideInterval = document.getElementById("slide-interval");
+      const slideLoop = document.getElementById("slide-loop");
+      const slideQueueWrap = document.getElementById("slide-queue-wrap");
+      const slideQueueSummary = document.getElementById("slide-queue-summary");
+      const slideList = document.getElementById("slide-list");
+      const btnSlideClearQueue = document.getElementById("btn-slide-clear-queue");
+      const btnSlideSend = document.getElementById("btn-slide-send");
+      const btnSlideCancel = document.getElementById("btn-slide-cancel");
+      const slideProgWrap = document.getElementById("slide-progress-wrap");
+      const slideProgText = document.getElementById("slide-progress-text");
+      const slideBar = document.getElementById("slide-bar");
+      const slideTvState = document.getElementById("slide-tv-state");
+      const btnSlideToggle = document.getElementById("btn-slide-toggle");
+
+      const urlInput = document.getElementById("url-input");
+      const urlFormat = document.getElementById("url-format");
+      const btnUrlSend = document.getElementById("btn-url-send");
+      const urlHistoryWrap = document.getElementById("url-history-wrap");
+      const urlHistoryList = document.getElementById("url-history-list");
+      const btnUrlClearHist = document.getElementById("btn-url-clear-hist");
+
+      const volSlider = document.getElementById("vol-slider");
+      const volVal = document.getElementById("vol-val");
+      const cmdButtons = document.querySelectorAll("[data-cmd]");
+
+      let peer = null;
+      let conn = null;
+      let selectedFile = null;
+      let slideQueue = [];
+      let isSending = false;
+      let cancelTransfer = false;
+      let activeSlideOnTv = -1;
+      let activeSlideTotalOnTv = 0;
+
+      if (initialCode) pinInput.value = initialCode.replace(/\D/g, "").slice(0, 6);
+
+      function log(msg) {
+        tvEventEl.textContent = msg;
+      }
+
+      tabBtns.forEach((btn) => {
+        btn.onclick = () => {
+          const target = btn.dataset.tab;
+          tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+          Object.keys(tabPanels).forEach((key) => {
+            tabPanels[key].classList.toggle("hidden", key !== target);
+          });
+          remoteVideoPanel.classList.toggle("hidden", target === "slide");
+        };
+      });
+
+      function isConnected() {
+        return Boolean(conn && conn.open);
+      }
+
+      function refreshButtons() {
+        const ok = isConnected();
+        btnSend.disabled = !ok || !selectedFile || isSending;
+        btnSlideSend.disabled = !ok || slideQueue.length === 0 || isSending;
+        btnSlideClearQueue.disabled = slideQueue.length === 0 || isSending;
+        btnUrlSend.disabled = !ok || isSending;
+        volSlider.disabled = !ok;
+        cmdButtons.forEach((b) => { b.disabled = !ok; });
+      }
+
+      async function sendBlobInChunks(blob, meta, onProgress) {
+        conn.send({
+          type: "file-start",
+          mode: meta.mode || "single",
+          index: meta.index || 0,
+          total: meta.total || 1,
+          name: meta.name,
+          mime: meta.mime,
+          size: blob.size
+        });
+
+        let offset = 0;
+        while (offset < blob.size) {
+          if (cancelTransfer) throw new Error("Transferencia cancelada.");
+          if (!isConnected()) throw new Error("Se perdió la conexión con la TV.");
+
+          const slice = blob.slice(offset, offset + CHUNK_SIZE);
+          const buf = await slice.arrayBuffer();
+
+          while (isConnected() && conn.dataChannel && conn.dataChannel.bufferedAmount > MAX_BUFFERED) {
+            if (cancelTransfer) throw new Error("Transferencia cancelada.");
+            await sleep(15);
+          }
+          if (!isConnected()) throw new Error("Se perdió la conexión con la TV.");
+
+          conn.send(buf);
+          offset += buf.byteLength;
+          if (onProgress) onProgress(offset, blob.size);
+        }
+
+        conn.send({ type: "file-end" });
+      }
+
+      async function preparePhotoForTv(file) {
+        if (!slideOptimize.checked || file.type === "image/gif") {
+          return { blob: file, mime: file.type || "image/jpeg" };
+        }
+        let tempUrl = null;
+        try {
+          tempUrl = URL.createObjectURL(file);
+          const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = reject;
+            el.src = tempUrl;
+          });
+
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          const maxSide = Math.max(w, h);
+          if (!maxSide || (maxSide <= MAX_SLIDE_DIM && file.size <= 700 * 1024)) {
+            return { blob: file, mime: file.type || "image/jpeg" };
+          }
+
+          const scale = maxSide > MAX_SLIDE_DIM ? MAX_SLIDE_DIM / maxSide : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          const compressed = await new Promise((resolve) => {
+            canvas.toBlob((b) => resolve(b), "image/jpeg", 0.85);
+          });
+
+          if (compressed && compressed.size > 0 && compressed.size < file.size) {
+            return { blob: compressed, mime: "image/jpeg" };
+          }
+          return { blob: file, mime: file.type || "image/jpeg" };
+        } catch (e) {
+          return { blob: file, mime: file.type || "image/jpeg" };
+        } finally {
+          if (tempUrl) URL.revokeObjectURL(tempUrl);
+        }
+      }
+
+      fileInput.addEventListener("change", () => {
+        selectedFile = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+        if (selectedFile) {
+          fileInfo.textContent = selectedFile.name + " (" + formatBytes(selectedFile.size) + ")";
+          if (selectedFile.size > 200 * 1024 * 1024) {
+            log("Aviso: archivo mayor a 200 MB. Puede superar la RAM libre del IPTV.");
+          }
+        } else {
+          fileInfo.textContent = "Ningún archivo seleccionado.";
+        }
+        refreshButtons();
+      });
+
+      btnSend.onclick = async () => {
+        if (!isConnected() || !selectedFile || isSending) return;
+        if (selectedFile.size === 0) {
+          log("El archivo está vacío.");
+          return;
+        }
+        isSending = true;
+        cancelTransfer = false;
+        refreshButtons();
+        progWrap.classList.remove("hidden");
+        progBar.style.width = "0%";
+        progText.textContent = "Enviando 0%";
+        log("Transfiriendo archivo...");
+
+        try {
+          await sendBlobInChunks(
+            selectedFile,
+            {
+              mode: "single",
+              name: selectedFile.name,
+              mime: selectedFile.type || "application/octet-stream"
+            },
+            (sent, total) => {
+              const pct = Math.min(100, Math.round((sent / total) * 100));
+              progBar.style.width = pct + "%";
+              progText.textContent = "Enviando " + pct + "% (" + formatBytes(sent) + " / " + formatBytes(total) + ")";
+            }
+          );
+          log("Archivo enviado. Esperando confirmación de la TV...");
+        } catch (err) {
+          log("Fallo al enviar: " + err.message);
+        } finally {
+          isSending = false;
+          refreshButtons();
+        }
+      };
+
+      function renderQueue() {
+        slideList.innerHTML = "";
+        if (!slideQueue.length) {
+          slideQueueWrap.classList.add("hidden");
+          slideQueueSummary.textContent = "0 fotos en cola.";
+          refreshButtons();
+          return;
+        }
+
+        let totalBytes = 0;
+        slideQueue.forEach((f) => { totalBytes += f.size; });
+        slideQueueWrap.classList.remove("hidden");
+        slideQueueSummary.textContent = slideQueue.length + " fotos (" + formatBytes(totalBytes) + " originales). Toca una para saltar a ella en la TV.";
+
+        slideQueue.forEach((file, idx) => {
+          const item = document.createElement("div");
+          item.className = "queue-item" + (idx === activeSlideOnTv && activeSlideTotalOnTv === slideQueue.length ? " active-slide" : "");
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "queue-name";
+          nameSpan.textContent = (idx + 1) + ". " + file.name;
+          nameSpan.onclick = () => {
+            if (isConnected() && activeSlideTotalOnTv > 0 && idx < activeSlideTotalOnTv) {
+              conn.send({ type: "cmd", action: "slide-jump", index: idx });
+            }
+          };
+
+          const actions = document.createElement("div");
+          actions.className = "queue-actions";
+
+          const btnUp = document.createElement("button");
+          btnUp.className = "btn secondary sm";
+          btnUp.textContent = "↑";
+          btnUp.disabled = idx === 0 || isSending;
+          btnUp.onclick = () => {
+            const tmp = slideQueue[idx - 1];
+            slideQueue[idx - 1] = slideQueue[idx];
+            slideQueue[idx] = tmp;
+            renderQueue();
+          };
+
+          const btnDown = document.createElement("button");
+          btnDown.className = "btn secondary sm";
+          btnDown.textContent = "↓";
+          btnDown.disabled = idx === slideQueue.length - 1 || isSending;
+          btnDown.onclick = () => {
+            const tmp = slideQueue[idx + 1];
+            slideQueue[idx + 1] = slideQueue[idx];
+            slideQueue[idx] = tmp;
+            renderQueue();
+          };
+
+          const btnDel = document.createElement("button");
+          btnDel.className = "btn danger sm";
+          btnDel.textContent = "✕";
+          btnDel.disabled = isSending;
+          btnDel.onclick = () => {
+            slideQueue.splice(idx, 1);
+            renderQueue();
+          };
+
+          actions.appendChild(btnUp);
+          actions.appendChild(btnDown);
+          actions.appendChild(btnDel);
+          item.appendChild(nameSpan);
+          item.appendChild(actions);
+          slideList.appendChild(item);
+        });
+
+        refreshButtons();
+      }
+
+      slideInput.addEventListener("change", () => {
+        const files = Array.from(slideInput.files || []);
+        let skipped = 0;
+        files.forEach((f) => {
+          if (isImageFile(f)) slideQueue.push(f);
+          else skipped++;
+        });
+        slideInput.value = "";
+        if (skipped > 0) {
+          log("Se omitieron " + skipped + " archivo(s) que no eran imágenes.");
+        }
+        renderQueue();
+      });
+
+      btnSlideClearQueue.onclick = () => {
+        if (isSending) return;
+        slideQueue = [];
+        renderQueue();
+      };
+
+      slideInterval.addEventListener("change", () => {
+        if (isConnected() && activeSlideTotalOnTv > 0) {
+          conn.send({ type: "cmd", action: "slide-interval", value: Number(slideInterval.value) });
+        }
+      });
+
+      slideLoop.addEventListener("change", () => {
+        if (isConnected() && activeSlideTotalOnTv > 0) {
+          conn.send({ type: "cmd", action: "slide-loop", value: slideLoop.checked });
+        }
+      });
+
+      btnSlideCancel.onclick = () => {
+        cancelTransfer = true;
+      };
+
+      btnSlideSend.onclick = async () => {
+        if (!isConnected() || !slideQueue.length || isSending) return;
+        isSending = true;
+        cancelTransfer = false;
+        activeSlideOnTv = -1;
+        activeSlideTotalOnTv = 0;
+        btnSlideCancel.classList.remove("hidden");
+        slideProgWrap.classList.remove("hidden");
+        slideBar.style.width = "0%";
+        renderQueue();
+
+        try {
+          const total = slideQueue.length;
+          conn.send({
+            type: "slide-start",
+            total,
+            intervalSec: Number(slideInterval.value) || 5,
+            loop: slideLoop.checked
+          });
+
+          for (let i = 0; i < total; i++) {
+            if (cancelTransfer) throw new Error("Envío de presentación cancelado.");
+            const origFile = slideQueue[i];
+            slideProgText.textContent = "Preparando foto " + (i + 1) + " / " + total + "...";
+            const { blob, mime } = await preparePhotoForTv(origFile);
+
+            await sendBlobInChunks(
+              blob,
+              { mode: "slideshow", index: i, total, name: origFile.name, mime },
+              (sent, size) => {
+                const fileFraction = size > 0 ? sent / size : 1;
+                const overallPct = Math.min(100, Math.round(((i + fileFraction) / total) * 100));
+                slideBar.style.width = overallPct + "%";
+                slideProgText.textContent = "Enviando foto " + (i + 1) + " / " + total + " (" + overallPct + "%)";
+              }
+            );
+          }
+
+          conn.send({
+            type: "slide-end",
+            total,
+            intervalSec: Number(slideInterval.value) || 5,
+            loop: slideLoop.checked
+          });
+          slideBar.style.width = "100%";
+          slideProgText.textContent = "Presentación enviada (" + total + " fotos).";
+          log("Todas las fotos fueron enviadas a la TV.");
+        } catch (err) {
+          slideProgText.textContent = err.message;
+          log(err.message);
+        } finally {
+          isSending = false;
+          cancelTransfer = false;
+          btnSlideCancel.classList.add("hidden");
+          renderQueue();
+        }
+      };
+
+      function loadHistory() {
+        try {
+          const raw = localStorage.getItem(URL_HISTORY_KEY);
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveHistory(list) {
+        try {
+          localStorage.setItem(URL_HISTORY_KEY, JSON.stringify(list.slice(0, 8)));
+        } catch (e) {}
+      }
+
+      function renderHistory() {
+        const list = loadHistory();
+        urlHistoryList.innerHTML = "";
+        if (!list.length) {
+          urlHistoryWrap.classList.add("hidden");
+          return;
+        }
+        urlHistoryWrap.classList.remove("hidden");
+        list.forEach((entry) => {
+          const row = document.createElement("div");
+          row.className = "history-item";
+
+          const linkSpan = document.createElement("span");
+          linkSpan.className = "history-url";
+          linkSpan.textContent = entry.url;
+          linkSpan.onclick = () => {
+            urlInput.value = entry.url;
+            urlFormat.value = entry.format || "auto";
+          };
+
+          const playBtn = document.createElement("button");
+          playBtn.className = "btn sm";
+          playBtn.textContent = "▶";
+          playBtn.onclick = () => {
+            urlInput.value = entry.url;
+            urlFormat.value = entry.format || "auto";
+            sendUrlToTv();
+          };
+
+          row.appendChild(linkSpan);
+          row.appendChild(playBtn);
+          urlHistoryList.appendChild(row);
+        });
+      }
+
+      function sendUrlToTv() {
+        if (!isConnected()) {
+          log("Primero conecta con la TV.");
+          return;
+        }
+        const url = urlInput.value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) {
+          log("Ingresa una URL válida que empiece con http:// o https://");
+          return;
+        }
+        const format = urlFormat.value;
+        conn.send({ type: "url-media", url, format });
+        log("Enviando enlace a la TV...");
+
+        const hist = loadHistory().filter((item) => item.url !== url);
+        hist.unshift({ url, format });
+        saveHistory(hist);
+        renderHistory();
+      }
+
+      btnUrlSend.onclick = sendUrlToTv;
+      btnUrlClearHist.onclick = () => {
+        saveHistory([]);
+        renderHistory();
+      };
+      renderHistory();
+
+      function connectToTV() {
+        const pin = pinInput.value.replace(/\D/g, "");
+        if (pin.length !== 6) {
+          log("Ingresa los 6 dígitos que muestra la TV.");
+          return;
+        }
+        setDot(dotEl, "warn");
+        statusEl.textContent = "Conectando...";
+        btnConnect.disabled = true;
+
+        if (peer) {
+          try { peer.destroy(); } catch (e) {}
+        }
+
+        peer = new Peer({ config: { iceServers: ICE_SERVERS } });
+
+        peer.on("open", () => {
+          conn = peer.connect(PEER_PREFIX + pin, { reliable: true });
+
+          conn.on("open", () => {
+            setDot(dotEl, "ok");
+            statusEl.textContent = "Conectado";
+            btnConnect.disabled = false;
+            btnConnect.textContent = "Reconectar";
+            log("Conectado. Elige un archivo, una presentación o un enlace.");
+            refreshButtons();
+          });
+
+          conn.on("data", (data) => {
+            if (!data || typeof data !== "object") return;
+            if (data.type === "tv-event") {
+              log(data.text);
+            } else if (data.type === "slide-state") {
+              activeSlideTotalOnTv = data.total || 0;
+              activeSlideOnTv = data.total ? data.index : -1;
+              if (data.total > 0) {
+                slideTvState.textContent = "Foto " + (data.index + 1) + " / " + data.total + (data.paused ? " · En pausa" : " · Reproduciendo");
+                btnSlideToggle.textContent = data.paused ? "▶ Reanudar" : "⏸ Pausar";
+              } else {
+                slideTvState.textContent = "Sin iniciar";
+                btnSlideToggle.textContent = "⏸ Pausar";
+              }
+              renderQueue();
+            }
+          });
+
+          conn.on("close", () => {
+            setDot(dotEl, "err");
+            statusEl.textContent = "Desconectado";
+            refreshButtons();
+          });
+
+          conn.on("error", (err) => {
+            setDot(dotEl, "err");
+            statusEl.textContent = "Error de conexión";
+            log(err.message || String(err));
+            btnConnect.disabled = false;
+            refreshButtons();
+          });
+        });
+
+        peer.on("error", (err) => {
+          setDot(dotEl, "err");
+          statusEl.textContent = "No encontrado";
+          log("Error: " + (err.type || err.message) + ". Verifica el código.");
+          btnConnect.disabled = false;
+          refreshButtons();
+        });
+      }
+
+      btnConnect.onclick = connectToTV;
+
+      if (initialCode && initialCode.length === 6) {
+        setTimeout(connectToTV, 300);
+      }
+
+      cmdButtons.forEach((btn) => {
+        btn.onclick = () => {
+          if (!isConnected()) return;
+          conn.send({ type: "cmd", action: btn.dataset.cmd });
+        };
+      });
+
+      volSlider.addEventListener("input", () => {
+        volVal.textContent = Math.round(volSlider.value * 100) + "%";
+        if (isConnected()) {
+          conn.send({ type: "cmd", action: "volume", value: Number(volSlider.value) });
+        }
+      });
+
+      refreshButtons();
+    }
+
+    const roleParam = params.get("role");
+    if (roleParam === "tv") {
+      startMode("tv");
+    } else if (roleParam === "sender") {
+      startMode("sender", params.get("code") || "");
+    } else {
+      modeView.classList.remove("hidden");
+    }
+  </script>
+</body>
+</html>
